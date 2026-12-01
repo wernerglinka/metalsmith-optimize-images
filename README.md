@@ -30,7 +30,7 @@ Metalsmith plugin for generating responsive images with optimal formats
 npm install metalsmith-optimize-images
 ```
 
-This package is **ESM-only** and requires Node >= 22. CommonJS projects on Node 22 can still load it, because Node 22 lets `require` import ESM packages.
+This package is **ESM-only** and requires Node >= 22. CommonJS projects on Node 22.12 or newer can still load it, because Node can load ES modules from CommonJS there; the plugin is the `default` property of the loaded module.
 
 ## Usage
 
