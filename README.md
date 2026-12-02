@@ -8,7 +8,7 @@ Metalsmith plugin for generating responsive images with optimal formats
 [![test coverage][coverage-badge]][coverage-url]
 [![ESM][modules-badge]][npm-url]
 
-> **Breaking change in 0.12.0**: When the persistent cache is enabled (`cache: true`), this plugin must now run **before** `metalsmith-static-files` in the pipeline, not after. The plugin writes variants to the source tree and the static-files plugin copies them to the build. See [Usage](#usage) for details.
+> **Pipeline order with the cache**: When the persistent cache is enabled (`cache: true`), this plugin must run **before** `metalsmith-static-files` in the pipeline, not after (changed in 0.12.0). The plugin writes variants to the source tree and the static-files plugin copies them to the build. See [Usage](#usage) for details.
 
 ## Features
 
@@ -166,7 +166,7 @@ The cache directory (e.g., `lib/assets/images/responsive/`) should be committed 
 | `lazy`                | `boolean`          | `true`                                | Use native lazy loading                                                        |
 | `dimensionAttributes` | `boolean`          | `true`                                | Add width/height to prevent layout shift                                       |
 | `sizes`               | `string`           | `(max-width: 768px) 100vw, 75vw`      | Default sizes attribute                                                        |
-| `concurrency`         | `number`           | `5`                                   | Process N images at a time                                                     |
+| `concurrency`         | `number`           | `5`                                   | HTML files processed at a time, and images processed at a time within each file |
 | `generateMetadata`    | `boolean`          | `false`                               | Generate a metadata JSON file at `{outputDir}/responsive-images-manifest.json` |
 | `isProgressive`       | `boolean`          | `false`                               | Enable progressive image loading                                               |
 | `placeholder`         | `object`           | See below                             | Placeholder image settings                                                     |
@@ -206,7 +206,7 @@ The plugin operates in two phases:
 1. Scans HTML files for image tags matching the configured selector
 2. Processes each image to create multiple sizes and formats using Sharp
 3. Creates a content hash for each image for cache-busting filenames
-4. Replaces `<img>` tags with responsive `<picture>` elements
+4. Replaces `<img>` tags with responsive `<picture>` elements. An image that cannot be found or cannot be processed keeps its original `<img>` tag, the build continues, and the plugin prints a warning naming the image
 5. Adds width/height attributes to prevent layout shifts
 6. Implements native lazy loading for better performance
 
@@ -307,8 +307,10 @@ metalsmith.use(
       blur: 15 // More blur for artistic effect
     },
 
-    // Progressive mode works best with original format only
-    formats: ['original']
+    // The loader picks AVIF or WebP when the browser supports it and the
+    // build produced it, and falls back to the original format otherwise.
+    // List only the formats you want generated.
+    formats: ['avif', 'webp', 'original']
   })
 );
 ```
@@ -363,9 +365,11 @@ assets/images/responsive/hero-960w.avif   (1x - half 960px width for regular dis
 assets/images/responsive/hero-1920w.avif  (2x - original 1920px width, sharper on retina)
 assets/images/responsive/hero-960w.webp   (1x - half 960px width for regular displays)
 assets/images/responsive/hero-1920w.webp  (2x - original 1920px width, sharper on retina)
-assets/images/responsive/hero-960w.jpg    (1x - half 960px width for regular displays)
-assets/images/responsive/hero-1920w.jpg   (2x - original 1920px width, sharper on retina)
+assets/images/responsive/hero-960w.jpeg   (1x - half 960px width for regular displays)
+assets/images/responsive/hero-1920w.jpeg  (2x - original 1920px width, sharper on retina)
 ```
+
+Background variants of a JPEG source carry the extension `.jpeg`, whatever the source file was called. Variants generated for HTML images keep the source extension (`.jpg` stays `.jpg`). In the optional metadata manifest the `density` labels of background variants are the other way round (the full-size file is labelled `1x`); go by the widths in the file names.
 
 Background images are generated without hashes for easier CSS authoring. HTML images still include hashes for cache-busting.
 
@@ -378,8 +382,8 @@ Use them in CSS with `image-set()`:
     url('/assets/images/responsive/hero-1920w.avif') 2x,
     url('/assets/images/responsive/hero-960w.webp') 1x,
     url('/assets/images/responsive/hero-1920w.webp') 2x,
-    url('/assets/images/responsive/hero-960w.jpg') 1x,
-    url('/assets/images/responsive/hero-1920w.jpg') 2x
+    url('/assets/images/responsive/hero-960w.jpeg') 1x,
+    url('/assets/images/responsive/hero-1920w.jpeg') 2x
   );
   background-size: cover;
   background-position: center;
@@ -427,32 +431,42 @@ When progressive mode is enabled, the plugin:
 <picture>
   <source
     type="image/avif"
-    srcset="image-320w.avif 320w, image-640w.avif 640w"
+    srcset="/assets/images/responsive/hero-320w-4c42fabd.avif 320w, /assets/images/responsive/hero-640w-4c42fabd.avif 640w"
     sizes="(max-width: 768px) 100vw, 75vw"
   />
   <source
     type="image/webp"
-    srcset="image-320w.webp 320w, image-640w.webp 640w"
+    srcset="/assets/images/responsive/hero-320w-4c42fabd.webp 320w, /assets/images/responsive/hero-640w-4c42fabd.webp 640w"
     sizes="(max-width: 768px) 100vw, 75vw"
   />
-  <img
-    src="image-640w.jpg"
-    srcset="image-320w.jpg 320w, image-640w.jpg 640w"
+  <source
+    type="image/jpeg"
+    srcset="/assets/images/responsive/hero-320w-4c42fabd.jpg 320w, /assets/images/responsive/hero-640w-4c42fabd.jpg 640w"
     sizes="(max-width: 768px) 100vw, 75vw"
-    alt="Description"
-    loading="lazy"
   />
+  <img src="/images/hero.jpg" alt="Hero image" loading="lazy" width="640" height="480" />
 </picture>
 ```
+
+Every format gets a `<source>`, URLs are root-relative and carry the content hash, and the `<img>` keeps its original `src` as the last fallback, with `width` and `height` taken from the largest variant.
 
 **Progressive mode:**
 
 ```html
 <div class="responsive-wrapper js-progressive-image-wrapper" style="aspect-ratio: 1280/720">
   <img class="low-res" src="/assets/images/responsive/image-placeholder.jpg" alt="Description" />
-  <img class="high-res" src="" alt="Description" data-source="/assets/images/responsive/image-960w.jpg" />
+  <img
+    class="high-res"
+    src=""
+    alt="Description"
+    data-source="/assets/images/responsive/image-960w-4c42fabd.jpg"
+    data-source-avif="/assets/images/responsive/image-960w-4c42fabd.avif"
+    data-source-webp="/assets/images/responsive/image-960w-4c42fabd.webp"
+  />
 </div>
 ```
+
+`data-source-avif` and `data-source-webp` are present only when those formats were generated. The injected loader uses the best one the browser supports and otherwise loads `data-source`.
 
 ### CSS Requirements
 

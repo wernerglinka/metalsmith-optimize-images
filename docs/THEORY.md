@@ -38,13 +38,16 @@ utilities:
    emits a low-quality placeholder plus injected client JS/CSS that swaps in the
    full image on intersection.
 
-Two levels of parallelism (HTML files, then images within a file) are bounded
-by `concurrency` so large sites don't exhaust memory or file handles.
+Two levels of batching (HTML files, then images within a file) are bounded by
+`concurrency`: batches run one after another, so at most `concurrency` HTML
+files are open and at most `concurrency` images per open file are in Sharp.
+The worst case is therefore `concurrency` squared images at once. Until
+December 2026 all batches were started together, which bounded nothing.
 
 ## Key decisions
 
 - **Content hashing for HTML images, deterministic names for backgrounds.**
-  HTML variant filenames include an MD5 content hash (`hero-640w-a1b2c3d4.webp`)
+  HTML variant filenames include a content hash, SHA-256 truncated to eight hex characters, (`hero-640w-a1b2c3d4.webp`)
   so a changed source yields a new filename and the cache misses naturally.
   Background images intentionally omit the hash for easier CSS authoring, which
   means their cache cannot auto-detect content changes — a documented trade-off
@@ -86,8 +89,18 @@ by `concurrency` so large sites don't exhaust memory or file handles.
   extension rather than `.heif`.
 - **Cache read before Sharp.** If an expected variant file already exists it is
   read from disk; Sharp runs only for genuinely missing/changed variants.
-- **Errors propagate.** Processing failures route to the plugin callback so a
-  broken image fails the build rather than silently emitting partial output.
+- **Fail soft per image, loud per build.** An image that cannot be resolved
+  or that Sharp cannot process keeps its original `<img>` tag and the build
+  continues; the page is valid, only not optimized. Both cases are collected
+  and reported once with `console.warn`, naming the images, because a debug
+  line alone hid whole builds that optimized nothing. Configuration errors and
+  anything outside per-image processing (an `outputDir` escaping the build,
+  a write failure) reach the plugin callback and fail the build.
+- **The progressive loader never guesses a URL.** The build writes the
+  generated AVIF and WebP files into `data-source-avif` and
+  `data-source-webp` on each image, and the client script chooses among
+  those. It used to rewrite the file extension of `data-source`, which
+  requested files that did not exist whenever those formats were not built.
 - **Options are deep-merged into fresh objects**, never mutating the caller's
   options.
 
