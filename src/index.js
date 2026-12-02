@@ -148,39 +148,31 @@ function optimizeImagesPlugin(options = {}) {
 
       // Track image resolution across the whole build so a run where lookups
       // fail is reported loudly instead of only at debug level
-      const stats = { resolved: new Set(), missed: new Set() };
+      const stats = { resolved: new Set(), missed: new Set(), failed: new Set() };
 
-      // Chunk HTML files to respect concurrency limit (default: 5)
-      // This prevents overwhelming the system with too many parallel operations
-      const chunks = [];
+      // Process HTML files in batches of `concurrency` (default: 5). Batches run
+      // one after another, so at most `concurrency` HTML files are open at a
+      // time. Images within one file are still processed in parallel.
       for (let i = 0; i < htmlFiles.length; i += config.concurrency) {
-        chunks.push(htmlFiles.slice(i, i + config.concurrency));
+        const batch = htmlFiles.slice(i, i + config.concurrency);
+        await Promise.all(
+          batch.map((htmlFile) =>
+            // Parses HTML, finds images, processes them, and updates the HTML
+            processHtmlFile(
+              htmlFile,
+              files[htmlFile],
+              files,
+              metalsmith,
+              processedImages,
+              debug,
+              config,
+              cacheDir,
+              sourcePrefix,
+              stats
+            )
+          )
+        );
       }
-
-      // Process all chunks in parallel - each chunk processes its files in parallel
-      // This creates a two-level parallelism: chunk-level and file-level within chunks
-      await Promise.all(
-        chunks.map(async (chunk) => {
-          // Process files within each chunk in parallel
-          await Promise.all(
-            chunk.map(async (htmlFile) => {
-              // This function parses HTML, finds images, processes them, and updates the HTML
-              await processHtmlFile(
-                htmlFile,
-                files[htmlFile],
-                files,
-                metalsmith,
-                processedImages,
-                debug,
-                config,
-                cacheDir,
-                sourcePrefix,
-                stats
-              );
-            })
-          );
-        })
-      );
 
       // A build where image lookups failed ships untouched markup. Make that
       // visible on stdout instead of leaving it buried at debug level.
@@ -194,6 +186,17 @@ function optimizeImagesPlugin(options = {}) {
         console.warn(
           `metalsmith-optimize-images: ${stats.missed.size} image path(s) referenced in HTML could not be resolved ` +
             `and were left untouched: ${missedList}${suffix}.${totalFailure}`
+        );
+      }
+
+      // An image that was found but could not be processed keeps its original
+      // markup. Report it the same way, since the page is not optimized.
+      if (stats.failed.size > 0) {
+        const failedList = [...stats.failed].slice(0, 5).join(', ');
+        const suffix = stats.failed.size > 5 ? ', …' : '';
+        console.warn(
+          `metalsmith-optimize-images: ${stats.failed.size} image(s) could not be processed ` +
+            `and were left untouched: ${failedList}${suffix}. Run with DEBUG=metalsmith-optimize-images for the reason.`
         );
       }
 

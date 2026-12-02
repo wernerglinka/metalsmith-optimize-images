@@ -113,6 +113,16 @@ export function createProgressiveWrapper($, $img, variants, placeholderData, _co
     .attr('alt', alt)
     .attr('data-source', `/${highResVariant.path}`);
 
+  // Name the modern-format files that were actually generated at this width.
+  // The loader picks from these and never guesses a URL, so a build without
+  // AVIF or WebP variants cannot point the browser at a file that is missing.
+  for (const format of ['avif', 'webp']) {
+    const match = (variantsByFormat[format] || []).find((v) => v.width === highResVariant.width);
+    if (match) {
+      $highRes.attr(`data-source-${format}`, `/${match.path}`);
+    }
+  }
+
   // Assemble the progressive wrapper
   $lowRes.appendTo($wrapper);
   $highRes.appendTo($wrapper);
@@ -212,6 +222,15 @@ export const progressiveImageLoader = `
   // Cache for detected format support
   let bestFormat = null;
   
+  // Choose the best file the build produced for this image. Only URLs that
+  // the build wrote into the markup are used.
+  const pickSource = function(img) {
+    const data = img.dataset;
+    if (bestFormat === 'avif' && data.sourceAvif) return data.sourceAvif;
+    if ((bestFormat === 'avif' || bestFormat === 'webp') && data.sourceWebp) return data.sourceWebp;
+    return data.source;
+  };
+
   // Main function called when images enter the viewport
   const loadImage = function(entries, observer) {
     for (let entry of entries) {
@@ -227,17 +246,7 @@ export const progressiveImageLoader = `
           return;
         }
         
-        // Apply format based on detected support
-        let finalImageSource = thisImageSource;
-        
-        if (bestFormat === 'avif') {
-          finalImageSource = thisImageSource.replace(/.(jpg|jpeg|png)$/i, '.avif');
-        } else if (bestFormat === 'webp') {
-          finalImageSource = thisImageSource.replace(/.(jpg|jpeg|png)$/i, '.webp');
-        }
-        // If 'original' or null, use original (no change needed)
-        
-        thisImage.src = finalImageSource;
+        thisImage.src = pickSource(thisImage);
         
         // Take this image off the observe list to prevent duplicate loading
         observer.unobserve(thisWrapper);
@@ -265,16 +274,7 @@ export const progressiveImageLoader = `
       document.querySelectorAll('.js-progressive-image-wrapper').forEach(function(wrapper) {
         const img = wrapper.querySelector('.high-res');
         if (img && img.dataset.source) {
-          let finalImageSource = img.dataset.source;
-          
-          // Apply detected format for fallback
-          if (bestFormat === 'avif') {
-            finalImageSource = img.dataset.source.replace(/.(jpg|jpeg|png)$/i, '.avif');
-          } else if (bestFormat === 'webp') {
-            finalImageSource = img.dataset.source.replace(/.(jpg|jpeg|png)$/i, '.webp');
-          }
-          
-          img.src = finalImageSource;
+          img.src = pickSource(img);
           wrapper.classList.add('done');
         }
       });

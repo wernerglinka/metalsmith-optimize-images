@@ -281,5 +281,6 @@ export async function processImage({
     replacePictureElement($, $img, variants, config);
   } catch (err) {
     debug(`Error processing image: ${err.message}`);
+    stats?.failed?.add(normalizedSrc);
   }
 }

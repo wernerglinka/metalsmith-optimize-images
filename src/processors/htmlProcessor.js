@@ -168,48 +168,22 @@ export async function processHtmlFile(
 
   debug(`Found ${images.length} images in ${htmlFile}`);
 
-  // Process images in parallel with a concurrency limit to prevent overwhelming the system
-  const imageChunks = [];
-  for (let i = 0; i < images.length; i += config.concurrency) {
-    imageChunks.push(Array.from(images).slice(i, i + config.concurrency));
-  }
+  // Process images in batches of `concurrency`. Batches run one after
+  // another, so at most `concurrency` images of this file are in Sharp at once.
+  const imageList = Array.from(images);
+  const context = { $, files, metalsmith, processedImages, debug, config, cacheDir, sourcePrefix, stats };
 
-  // Process all chunks in parallel - each chunk processes its images in parallel
-  await Promise.all(
-    imageChunks.map(async (imageChunk) => {
-      // Process images within each chunk in parallel
-      await Promise.all(
-        imageChunk.map((img) =>
+  for (let i = 0; i < imageList.length; i += config.concurrency) {
+    await Promise.all(
+      imageList
+        .slice(i, i + config.concurrency)
+        .map((img) =>
           config.isProgressive
-            ? processProgressiveImage({
-                $,
-                img,
-                files,
-                metalsmith,
-                processedImages,
-                debug,
-                config,
-                cacheDir,
-                sourcePrefix,
-                stats
-              })
-            : processImage({
-                $,
-                img,
-                files,
-                metalsmith,
-                processedImages,
-                debug,
-                config,
-                replacePictureElement,
-                cacheDir,
-                sourcePrefix,
-                stats
-              })
+            ? processProgressiveImage({ ...context, img })
+            : processImage({ ...context, img, replacePictureElement })
         )
-      );
-    })
-  );
+    );
+  }
 
   // Inject progressive loading CSS and JavaScript if needed
   if (config.isProgressive) {
@@ -374,6 +348,7 @@ async function processProgressiveImage({
       $img.replaceWith($picture);
     } catch (fallbackErr) {
       debug(`Fallback processing also failed: ${fallbackErr.message}`);
+      stats?.failed?.add(normalizedSrc);
     }
   }
 }
